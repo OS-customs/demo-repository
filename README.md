@@ -1,8 +1,43 @@
-![Auto Assign](https://github.com/OS-customs/demo-repository/actions/workflows/auto-assign.yml/badge.svg)
+# Top Island
 
-![Proof HTML](https://github.com/OS-customs/demo-repository/actions/workflows/proof-html.yml/badge.svg)
+**Top Island** — автономный виджет для Windows 10/11 в стиле Dynamic Island: компактная капсула у верхнего края экрана, которая раскрывается в карточку с вкладками. Написан на C# (WPF, .NET 9), собирается в self-contained приложение и не требует установленного .NET на целевом ПК.
 
-# Welcome to your organization's demo respository
-This code repository (or "repo") is designed to demonstrate the best GitHub has to offer with the least amount of noise.
+## Возможности
 
-The repo includes an `index.html` file (so it can render a web page), two GitHub Actions workflows, and a CSS stylesheet dependency.
+- **Капсула и карточка.** Компактная капсула со временем, датой и контекстными индикаторами (музыка, таймер, секундомер, уведомления, громкость); раскрывается в карточку с вкладками и сама сворачивается, когда курсор уходит. Поддержка двух мониторов.
+- **Главная.** Часы и дата, погода, кольца нагрузки ЦП / ГП / ОЗУ и батареи (на ПК без батареи показываются три кольца), текущий трек.
+- **Центр управления.** Wi‑Fi, Bluetooth, авиарежим, громкость и устройства вывода/ввода звука, яркость дисплея, схема электропитания Windows, режим «Не беспокоить», блокировка экрана.
+- **Медиа.** Управление воспроизведением через Windows SMTC (System Media Transport Controls).
+- **Таймер и напоминания.** Таймер, секундомер, список напоминаний.
+- **Уведомления.** Всплывающие уведомления с возможностью перевода (а также перевод текста из буфера обмена).
+- **Оформление.** Темы Classic, Glass, Aurora и Sunset, настройка прозрачности, масштаба и поведения капсулы.
+- **Фон и автозапуск.** Иконка в трее, автозапуск при входе в Windows, запуск через сторож (`--watchdog`), автоскрытие в полноэкранных приложениях, игровой оверлей, адаптивная компактная капсула.
+
+## Системные требования
+
+- Windows 10 (1809+) или Windows 11, 64-бит.
+- Для сборки — .NET SDK 9.0.
+
+## Сборка и запуск
+
+```powershell
+dotnet publish TopIsland.csproj -c Release -r win-x64 --self-contained true -o publish
+.\publish\TopIsland.exe --watchdog
+```
+
+`--watchdog` запускает приложение под присмотром сторожа: он перезапускает виджет, если тот неожиданно завершился. Для обычного запуска достаточно `TopIsland.exe`.
+
+## Расположение данных
+
+- `%APPDATA%\TopIsland\settings.json` — настройки;
+- `%APPDATA%\TopIsland\data.json` — таймер и напоминания;
+- `%LOCALAPPDATA%\TopIsland\theme.ini` — тема;
+- `%LOCALAPPDATA%\TopIsland\top_island.log` — журнал.
+
+## Структура проекта
+
+- `Program.cs`, `AppController.cs` — точка входа, сторож и жизненный цикл приложения;
+- `Models.cs`, `Storage.cs`, `NativeMethods.cs`, `SystemIntegration.cs` — модели, хранение, P/Invoke и интеграция с Windows;
+- `Services/` — сервисы: медиа, звук, Bluetooth, Wi‑Fi, уведомления, погода, статистика, таймер;
+- `UI/` — окно-виджет (`IslandWindow.*`), элементы управления и отрисовка;
+- `TopIsland.csproj`, `app.manifest`, `app.ico` — проект, манифест и иконка.
