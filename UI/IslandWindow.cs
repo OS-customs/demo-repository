@@ -449,6 +449,15 @@ public sealed partial class IslandWindow : Window
     public bool IsShowingActiveAlertCard => _expanded && _alertViewItem != null && ReferenceEquals(_alertViewItem, _c.CurrentAlert);
     public bool IsHoveringActiveAlertCard => _expanded && _cursorInside && _alertViewItem != null && ReferenceEquals(_alertViewItem, _c.CurrentAlert);
     public bool IsShowingControlTab => _expanded && _alertViewItem == null && _tab == (int)TabId.Control && _enabled && _visibleNow();
+    /// <summary>Открыта карточка острова (любая вкладка): нужна живая телеметрия CCU для прямого выбора режима.</summary>
+    public bool IsShowingCcuControls => _expanded && _alertViewItem == null && _enabled && _visibleNow();
+
+    public void OnCcuUpdated()
+    {
+        if (!_expanded || _alertViewItem != null) return;
+        if (_tab == (int)TabId.Control) UpdateControlDynamic();
+        else if (_tab == (int)TabId.Home) UpdateHomePerformanceDynamic();
+    }
 
     public void ApplyTheme()
     {
@@ -649,11 +658,11 @@ public sealed partial class IslandWindow : Window
 
     public void OpenDesign() => OpenTab(TabId.Design);
 
-    public void OpenControl() { ResetWifiView(); ResetBtView(); ResetAudioView(); OpenTab(TabId.Control); }
+    public void OpenControl() { _ctrlVendorOpen = false; ResetWifiView(); ResetBtView(); ResetAudioView(); OpenTab(TabId.Control); }
 
     private void OpenTab(TabId tab)
     {
-        if (tab != TabId.Control) { ResetWifiView(); ResetBtView(); ResetAudioView(); }
+        if (tab != TabId.Control) { _ctrlVendorOpen = false; ResetWifiView(); ResetBtView(); ResetAudioView(); }
         _alertViewItem = null;
         _alertAutoShown = false;
         _alertSticky = false;
@@ -694,6 +703,7 @@ public sealed partial class IslandWindow : Window
             }
             _pinned = false;
             _openedExternally = false;
+            _ctrlVendorOpen = false;
             ResetWifiView();
             ResetBtView();
             ResetAudioView();
@@ -730,6 +740,7 @@ public sealed partial class IslandWindow : Window
             _alertViewItem = null;
             _alertAutoShown = false;
             _alertSticky = false;
+            _ctrlVendorOpen = false;
             ResetWifiView();
             ResetBtView();
             ResetAudioView();
@@ -804,7 +815,7 @@ public sealed partial class IslandWindow : Window
         if (timerPill)
         {
             // Клик по пилюле таймера/секундомера сразу открывает нужную вкладку, а не последнюю открытую.
-            if (_tab != (int)TabId.Timer) { ResetWifiView(); ResetBtView(); ResetAudioView(); }
+            if (_tab != (int)TabId.Timer) { _ctrlVendorOpen = false; ResetWifiView(); ResetBtView(); ResetAudioView(); }
             _tab = (int)TabId.Timer;
         }
         _expanded = true;
@@ -827,6 +838,7 @@ public sealed partial class IslandWindow : Window
         StopTimer(_leaveTimer);
         StopTimer(_alertCloseTimer);
         StopTimer(_hoverTimer);
+        _ctrlVendorOpen = false;
         ResetWifiView();
         ResetBtView();
         ResetAudioView();
@@ -848,7 +860,7 @@ public sealed partial class IslandWindow : Window
     private void SetTab(int tab)
     {
         if (_tab == tab && _alertViewItem == null) return;
-        if (tab != (int)TabId.Control) { ResetWifiView(); ResetBtView(); ResetAudioView(); }
+        if (tab != (int)TabId.Control) { _ctrlVendorOpen = false; ResetWifiView(); ResetBtView(); ResetAudioView(); }
         _alertViewItem = null;
         _alertAutoShown = false;
         _alertSticky = false;

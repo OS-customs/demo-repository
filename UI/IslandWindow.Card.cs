@@ -34,12 +34,34 @@ public sealed partial class IslandWindow
         // Design
         public TextBlock? OpacityValue, ScaleValue;
         // Control
-        public TextBlock? VolValue, BrightValue, LockLabel, AudioHint, BrightHint;
+        public TextBlock? VolValue, BrightValue, LockLabel, AudioHint, BrightHint, PowerSub, BrightSub;
         public TextBlock? AudioOutName, AudioInName, AudioOutSub, AudioInSub;
         public MiniSlider? VolSlider, BrightSlider;
         public Border? MuteBox, BrightPanel, AudioPanel;
         public Path? MuteIcon;
         public ToggleSwitch? DndToggle;
+        // Control — сводка MECHREVO
+        public TextBlock? CcuSummaryMode, CcuSummarySub;
+        // Home — прямой выбор режима MECHREVO
+        public TextBlock? HomePerfStatus, HomePerfConn, HomePerfSub;
+        // Control — дашборд MECHREVO
+        public RadarChart? VenRadar;
+        public Ellipse? VenConnDot;
+        public TextBlock? VenConn, VenModeBig, VenModeSub, VenTempCpu, VenTempGpu;
+        public TextBlock? VenCpuVal, VenCpuSub, VenGpuVal, VenGpuSub, VenRamVal, VenRamSub;
+        public ProgressBarLite? VenCpuBar, VenGpuBar, VenRamBar;
+        public TextBlock? VenFanCpu, VenFanGpu, VenFanCpuSub, VenFanGpuSub;
+        public ToggleSwitch? VenBoostToggle;
+        public TextBlock? VenBoostHint;
+        public readonly System.Collections.Generic.List<VenDiskRow> VenDisks = new();
+        public TextBlock? VenHwCpu, VenHwGpu, VenHwMem, VenHwBios, VenHwEc, VenHwModel;
+    }
+
+    private sealed class VenDiskRow
+    {
+        public string Root = "";
+        public TextBlock Name = null!, Value = null!;
+        public ProgressBarLite? Bar;
     }
 
     private CardDyn _dyn = new();
@@ -214,7 +236,7 @@ public sealed partial class IslandWindow
             UpdateHeader();
             if (_expanded) MeasureCardNow();
             UpdateCardDynamic();
-            // Сообщаем контроллеру, что изменилась видимая вкладка/режим: включает/выключает опрос Wi‑Fi, BT и быстрый опрос центра управления.
+            // Сообщаем контроллеру, что изменилась видимая вкладка/режим: включает/выключает опрос Wi‑Fi, BT, CCU, быстрый опрос центра управления.
             _c.NotifyIslandUiChanged();
         }
         catch (Exception ex) { Log.Error("Карточка: построение", ex); }

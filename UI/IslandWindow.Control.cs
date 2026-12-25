@@ -42,14 +42,19 @@ public sealed partial class IslandWindow
         _ctrlTiles.Clear();
         _powerChips.Clear();
         _powerLabels.Clear();
+        _ccuModeChips.Clear();
+        _ccuModeLabels.Clear();
+        _ccuModeBadges.Clear();
         _airArmedUntil = default;
         _lockArmedUntil = default;
         if (_ctrlWifiOpen) return BuildWifiView();
         if (_ctrlBtOpen) return BuildBtView();
         if (_ctrlAudioOpen) return BuildAudioView();
+        if (_ctrlVendorOpen) return BuildVendorView();
 
         var root = new StackPanel { Orientation = Orientation.Vertical };
         root.Children.Add(SectionTitle("Центр управления", "быстрые действия Windows"));
+        root.Children.Add(BuildCcuSummaryCard());
 
         // ---------- quick tiles ----------
         var tiles = new Grid();
@@ -117,7 +122,7 @@ public sealed partial class IslandWindow
 
         // ---------- brightness ----------
         root.Children.Add(Spacer(10));
-        root.Children.Add(SectionTitle("Экран", "яркость встроенного дисплея"));
+        root.Children.Add(SectionTitle("Экран", "яркость встроенного дисплея", tb => _dyn.BrightSub = tb));
         var bp = new StackPanel { Orientation = Orientation.Vertical };
         var bhead = new Grid { Margin = new Thickness(2, 0, 2, 0) };
         var bl = Ui.Text("Яркость", 12.5, t.TextBrush, FontWeights.SemiBold);
@@ -148,7 +153,7 @@ public sealed partial class IslandWindow
 
         // ---------- power mode ----------
         root.Children.Add(Spacer(10));
-        root.Children.Add(SectionTitle("Режим работы", "схема электропитания Windows"));
+        root.Children.Add(SectionTitle("Режим работы", "MECHREVO Control Center и схема Windows", tb => _dyn.PowerSub = tb));
         var pg = new Grid();
         for (int i = 0; i < 3; i++) pg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         (PowerMode Mode, string Label)[] modes = { (PowerMode.Saver, "Экономия"), (PowerMode.Balanced, "Баланс"), (PowerMode.Performance, "Производительность") };
@@ -172,8 +177,19 @@ public sealed partial class IslandWindow
             {
                 chip.RenderTransform = Transform.Identity;
                 if (!chip.IsMouseOver) return;
-                _c.Control.SetPowerMode(mode);
-                UpdateControlDynamic(force: true);
+                // Прямое управление MECHREVO Control Center: Экономия→Офис(0), Баланс→Баланс(1), Производительность→Турбо(2).
+                // Режим CCU подтверждается по Fan/Status; схема Windows остаётся запасным путём,
+                // когда штатный центр недоступен.
+                int ccuMode = mode switch { PowerMode.Saver => 0, PowerMode.Balanced => 1, _ => 2 };
+                if (_c.Ccu.Snapshot.Connected)
+                {
+                    SelectCcuMode(ccuMode);
+                }
+                else
+                {
+                    _c.Control.SetPowerMode(mode);
+                    RefreshCcuUi();
+                }
                 e.Handled = true;
             };
             _powerChips[mode] = chip;
@@ -375,17 +391,43 @@ public sealed partial class IslandWindow
         tile.Box.Cursor = avail ? Cursors.Hand : Cursors.Arrow;
     }
 
+    private PowerMode? CcuPowerMode(CcuSnapshot s)
+    {
+        if (!s.Connected || !s.HasFanStatus) return null;
+        return s.OperatingMode switch
+        {
+            0 => PowerMode.Saver,
+            1 => PowerMode.Balanced,
+            2 => PowerMode.Performance,
+            _ => null, // «Пользовательский» режим не подсвечиваем ни одним из трёх чипов
+        };
+    }
+
+    private static int CcuModeToPower(int ccuMode) => ccuMode == 0 ? 0 : ccuMode == 1 ? 1 : ccuMode == 2 ? 2 : -1;
+
     private void StylePowerChip(PowerMode mode)
     {
         if (!_powerChips.TryGetValue(mode, out var chip) || !_powerLabels.TryGetValue(mode, out var label)) return;
         var t = T;
-        bool active = _c.Control.ActivePower == mode;
+        var cs = _c.Ccu.Snapshot;
+        PowerMode? ccuPower = CcuPowerMode(cs);
+        bool active;
+        if (ccuPower.HasValue) active = ccuPower.Value == mode;
+        else if (cs.Connected && cs.HasFanStatus) active = false; // «Пользовательский» режим CCU
+        else active = _c.Control.ActivePower == mode;
+        bool pending = cs.Connected && cs.PendingMode >= 0 && CcuModeToPower(cs.PendingMode) == (int)mode;
         bool hover = chip.Tag as string == "hover";
         if (active)
         {
             chip.Background = t.AccentBrush;
             chip.BorderBrush = t.AccentBrush;
             label.Foreground = t.OnAccentBrush;
+        }
+        else if (pending)
+        {
+            chip.Background = A(t.Accent, 0.16);
+            chip.BorderBrush = t.AccentBrush;
+            label.Foreground = t.AccentBrush;
         }
         else
         {
@@ -402,11 +444,12 @@ public sealed partial class IslandWindow
         try
         {
             if (!force && (!_expanded || _alertViewItem != null || _tab != (int)TabId.Control)) return;
-            if (_dyn.VolSlider == null && _dyn.BrightSlider == null && _ctrlTiles.Count == 0) return;
+            if (_dyn.VolSlider == null && _dyn.BrightSlider == null && _ctrlTiles.Count == 0 && _dyn.VenRadar == null && _dyn.CcuSummaryMode == null) return;
 
             var t = T;
             var cc = _c.Control;
             var audio = _c.Audio;
+            var ccu = _c.Ccu.Snapshot;
             var now = DateTime.UtcNow;
             bool audioOk = audio.Available;
             // Громкость/mute читаем один раз за тик (а не по несколько COM-вызовов).
@@ -448,16 +491,18 @@ public sealed partial class IslandWindow
                 SetOpacity(_dyn.VolSlider, audioOk ? 1.0 : 0.45);
             }
 
-            // brightness (WMI задаёт яркость напрямую)
+            // brightness (WMI задаёт яркость напрямую; CCU подтверждает и синхронизирует значение)
             if (_dyn.BrightSlider != null)
             {
                 bool holding = _dyn.BrightSlider.IsDragging || (now - _ccBrightTouchedAt).TotalMilliseconds < 1200;
-                int shown = holding ? (int)Math.Round(_dyn.BrightSlider.Value) : cc.Brightness;
+                int shown = cc.Brightness;
+                if (holding) shown = (int)Math.Round(_dyn.BrightSlider.Value);
+                else if (ccu.HasDeviceSwitch && ccu.DeviceSwitchUpdatedUtc > _ccBrightTouchedAt && ccu.ScreenBrightness >= 0) shown = ccu.ScreenBrightness;
                 if (!holding && Math.Abs(_dyn.BrightSlider.Value - shown) > 0.01)
                 {
                     _dyn.BrightSlider.Value = shown;
                 }
-                SetText(_dyn.BrightValue, cc.BrightnessSupported ? $"{shown}%" : "н/д");
+                SetText(_dyn.BrightValue, cc.BrightnessSupported || ccu.HasDeviceSwitch ? $"{shown}%" : "н/д");
                 bool brightOk = cc.BrightnessSupported;
                 if (_dyn.BrightSlider.IsHitTestVisible != brightOk) _dyn.BrightSlider.IsHitTestVisible = brightOk;
                 SetOpacity(_dyn.BrightSlider, brightOk ? 1.0 : 0.45);
@@ -466,10 +511,43 @@ public sealed partial class IslandWindow
                     var hv = brightOk ? Visibility.Collapsed : Visibility.Visible;
                     if (_dyn.BrightHint.Visibility != hv) _dyn.BrightHint.Visibility = hv;
                 }
+                SetText(_dyn.BrightSub, ccu.Connected && ccu.HasDeviceSwitch ? "яркость дисплея · синхронизация с MECHREVO" : "яркость встроенного дисплея");
+            }
+
+            // power chips (прямое управление MECHREVO Control Center, схема Windows — только запасной путь)
+            if (_dyn.PowerSub != null)
+            {
+                bool ccuPending = ccu.Connected && ccu.PendingMode >= 0;
+                bool ccuErr = ccu.ModeError.Length > 0 && ccu.ModeErrorAtUtc != default && (now - ccu.ModeErrorAtUtc).TotalSeconds < 12;
+                if (ccuPending)
+                {
+                    SetText(_dyn.PowerSub, "MECHREVO Control Center · применение…");
+                    SetFg(_dyn.PowerSub, t.AccentBrush);
+                }
+                else if (ccuErr && ccu.Connected)
+                {
+                    SetText(_dyn.PowerSub, ccu.ModeError + " — нажмите ещё раз");
+                    SetFg(_dyn.PowerSub, t.AccentBrush);
+                }
+                else if (ccu.Connected && ccu.HasFanStatus)
+                {
+                    SetText(_dyn.PowerSub, "MECHREVO Control Center");
+                    SetFg(_dyn.PowerSub, t.SubBrush);
+                }
+                else if (ccu.Connected)
+                {
+                    SetText(_dyn.PowerSub, "MECHREVO Control Center · подключение…");
+                    SetFg(_dyn.PowerSub, t.SubBrush);
+                }
+                else
+                {
+                    SetText(_dyn.PowerSub, "схема электропитания Windows");
+                    SetFg(_dyn.PowerSub, t.SubBrush);
+                }
             }
 
             // Стили плиток/чипов/кнопки mute пересобираем только при смене состояния (hover обрабатывается точечно).
-            string styleSig = $"{(now < _airArmedUntil)}|{cc.WifiAvailable}|{cc.WifiOn}|{cc.BluetoothAvailable}|{cc.BluetoothOn}|{cc.RadioReady}|{IsAirplaneOn()}|{cc.ActivePower}|{audioOk}|{muted}";
+            string styleSig = $"{(now < _airArmedUntil)}|{cc.WifiAvailable}|{cc.WifiOn}|{cc.BluetoothAvailable}|{cc.BluetoothOn}|{cc.RadioReady}|{IsAirplaneOn()}|{cc.ActivePower}|{audioOk}|{muted}|{ccu.Connected}|{ccu.HasFanStatus}|{ccu.OperatingMode}|{ccu.PendingMode}";
             if (force || styleSig != _ctrlStyleSig)
             {
                 _ctrlStyleSig = styleSig;
@@ -496,6 +574,9 @@ public sealed partial class IslandWindow
 
             // lock button (two-step)
             SetText(_dyn.LockLabel, now < _lockArmedUntil ? "Нажмите ещё раз…" : _ccLockDefault);
+
+            // MECHREVO: сводка и дашборд
+            UpdateVendorDynamic();
         }
         catch (Exception ex) { Log.Error("Центр управления: интерфейс", ex); }
     }

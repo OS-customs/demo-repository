@@ -52,6 +52,7 @@ public sealed partial class IslandWindow
     {
         ResetWifiView();
         ResetAudioView();
+        _ctrlVendorOpen = false;
         _ctrlBtOpen = true;
         RefreshCardBody(force: true);
         MeasureCardNow();

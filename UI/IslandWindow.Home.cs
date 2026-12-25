@@ -21,6 +21,10 @@ public sealed partial class IslandWindow
     private int _homeDayKey = -1;
     private bool _homeHasBattery;
     private bool _statsHasBattery;
+    private (bool online, bool known, bool pending, bool failed, int mode, int pendingMode, bool boost, string prof, double pl1, double pl2, bool oc, string err) _homePerfKey;
+    private bool _homePerfKeyValid;
+    private readonly Dictionary<int, Border> _homeModeChips = new();
+    private readonly Dictionary<int, TextBlock> _homeModeLabels = new();
 
     private static readonly Color RingViolet = Color.FromRgb(0xA7, 0x8B, 0xFA);
     private static readonly Color RingCyan = Color.FromRgb(0x38, 0xBD, 0xF8);
@@ -126,10 +130,175 @@ public sealed partial class IslandWindow
         }
         root.Children.Add(rings);
 
+        // ---------- режимы производительности MECHREVO (прямое управление без центра управления) ----------
+        root.Children.Add(Spacer(14));
+        root.Children.Add(BuildHomePerformance());
+
         // ---------- now playing ----------
         root.Children.Add(Spacer(14));
         root.Children.Add(BuildHomePlayer(m));
         return root;
+    }
+
+    private FrameworkElement BuildHomePerformance()
+    {
+        var t = T;
+        _homeModeChips.Clear();
+        _homeModeLabels.Clear();
+
+        var stack = new StackPanel { Orientation = Orientation.Vertical };
+
+        var head = new Grid { Margin = new Thickness(2, 0, 2, 0) };
+        _dyn.HomePerfStatus = Ui.Text("Режимы MECHREVO", 12.5, t.TextBrush, FontWeights.SemiBold);
+        _dyn.HomePerfStatus.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(_dyn.HomePerfStatus);
+        _dyn.HomePerfConn = Ui.Text("…", 10.5, t.SubBrush, FontWeights.SemiBold);
+        _dyn.HomePerfConn.HorizontalAlignment = HorizontalAlignment.Right;
+        _dyn.HomePerfConn.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(_dyn.HomePerfConn);
+        stack.Children.Add(head);
+
+        var grid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+        for (int i = 0; i < CcuModeList.Length; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < CcuModeList.Length; i++)
+        {
+            int mode = CcuModeList[i].Mode;
+            var lab = Ui.Text(CcuModeList[i].Label, 10, t.TextBrush, FontWeights.SemiBold);
+            lab.TextAlignment = TextAlignment.Center;
+            lab.TextTrimming = TextTrimming.None;
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(11), Padding = new Thickness(2, 9, 2, 9), Child = lab,
+                Cursor = Cursors.Hand, BorderThickness = new Thickness(1), BorderBrush = t.BorderBrush,
+                Background = t.InnerBrush, RenderTransformOrigin = new Point(0.5, 0.5), SnapsToDevicePixels = true,
+                Margin = new Thickness(i == 0 ? 0 : 3, 0, i == CcuModeList.Length - 1 ? 0 : 3, 0),
+            };
+            chip.MouseEnter += (_, _) => { chip.Tag = "hover"; StyleHomeModeChip(mode); };
+            chip.MouseLeave += (_, _) => { chip.RenderTransform = Transform.Identity; chip.Tag = null; StyleHomeModeChip(mode); };
+            chip.MouseLeftButtonDown += (_, e) => { chip.RenderTransform = new ScaleTransform(0.96, 0.96); e.Handled = true; };
+            chip.MouseLeftButtonUp += (_, e) =>
+            {
+                chip.RenderTransform = Transform.Identity;
+                if (!chip.IsMouseOver) return;
+                SelectCcuMode(mode);
+                e.Handled = true;
+            };
+            _homeModeChips[mode] = chip;
+            _homeModeLabels[mode] = lab;
+            Grid.SetColumn(chip, i);
+            grid.Children.Add(chip);
+        }
+        stack.Children.Add(grid);
+
+        _dyn.HomePerfSub = Ui.Text("…", 10.5, t.SubBrush, FontWeights.Medium, wrap: TextWrapping.Wrap, trimming: TextTrimming.None, lineHeight: 15);
+        _dyn.HomePerfSub.Margin = new Thickness(2, 8, 2, 0);
+        stack.Children.Add(_dyn.HomePerfSub);
+
+        var panel = Panel(stack, 16, new Thickness(12, 10, 12, 10));
+        _homePerfKeyValid = false;
+        UpdateHomePerformanceDynamic();
+        return panel;
+    }
+
+    private void StyleHomeModeChip(int mode)
+    {
+        if (!_homeModeChips.TryGetValue(mode, out var chip) || !_homeModeLabels.TryGetValue(mode, out var label)) return;
+        var t = T;
+        var s = _c.Ccu.Snapshot;
+        bool online = s.Connected;
+        bool active = online && s.HasFanStatus && s.OperatingMode == mode;
+        bool pending = online && s.PendingMode == mode;
+        bool hover = online && chip.Tag as string == "hover";
+        if (active)
+        {
+            SetBg(chip, t.AccentBrush);
+            SetBorder(chip, t.AccentBrush);
+            SetFg(label, t.OnAccentBrush);
+        }
+        else if (pending)
+        {
+            SetBg(chip, A(t.Accent, 0.16));
+            SetBorder(chip, t.AccentBrush);
+            SetFg(label, t.AccentBrush);
+        }
+        else
+        {
+            SetBg(chip, hover ? t.TrackBrush : t.InnerBrush);
+            SetBorder(chip, t.BorderBrush);
+            SetFg(label, online ? t.TextBrush : t.SubBrush);
+        }
+        SetOpacity(chip, online ? 1.0 : 0.55);
+        var cur = online ? Cursors.Hand : Cursors.Arrow;
+        if (!ReferenceEquals(chip.Cursor, cur)) chip.Cursor = cur;
+    }
+
+    private void UpdateHomePerformanceDynamic()
+    {
+        if (_homeModeChips.Count == 0) return;
+        try
+        {
+            var t = T;
+            var s = _c.Ccu.Snapshot;
+            var now = DateTime.UtcNow;
+            bool online = s.Connected;
+            bool known = online && s.HasFanStatus;
+            bool pending = online && s.PendingMode >= 0;
+            bool failed = s.ModeError.Length > 0 && s.ModeErrorAtUtc != default && (now - s.ModeErrorAtUtc).TotalSeconds < 12;
+
+            // Обновляем тексты и чипы только когда реально изменилось состояние телеметрии (а не каждый тик).
+            var key = (online, known, pending, failed, s.OperatingMode, s.PendingMode, s.FanBoost,
+                s.ProfileName ?? "", s.CpuPl1, s.CpuPl2, s.OverClocking, s.ModeError ?? "");
+            if (_homePerfKeyValid && key.Equals(_homePerfKey)) return;
+            _homePerfKey = key;
+            _homePerfKeyValid = true;
+
+            if (_dyn.HomePerfStatus != null)
+            {
+                if (!online) SetText(_dyn.HomePerfStatus, "Режимы MECHREVO");
+                else if (!s.HasFanStatus) SetText(_dyn.HomePerfStatus, "Режимы MECHREVO · подключение…");
+                else SetText(_dyn.HomePerfStatus, "Режим «" + CcuModeName(s.OperatingMode) + "»" + (s.FanBoost ? " · ускорение" : ""));
+            }
+            if (_dyn.HomePerfConn != null)
+            {
+                SetText(_dyn.HomePerfConn, pending ? "применение…" : !online ? "нет связи" : !s.HasFanStatus ? "…" : "MECHREVO");
+                SetFg(_dyn.HomePerfConn, pending || known ? t.AccentBrush : t.SubBrush);
+            }
+            foreach (var kv in _homeModeChips) StyleHomeModeChip(kv.Key);
+
+            if (_dyn.HomePerfSub != null)
+            {
+                if (pending)
+                {
+                    SetText(_dyn.HomePerfSub, "Применяется режим «" + CcuModeName(s.PendingMode) + "»…");
+                    SetFg(_dyn.HomePerfSub, t.AccentBrush);
+                }
+                else if (failed)
+                {
+                    SetText(_dyn.HomePerfSub, s.ModeError + ". Нажмите нужный режим ещё раз.");
+                    SetFg(_dyn.HomePerfSub, t.AccentBrush);
+                }
+                else if (!online)
+                {
+                    SetText(_dyn.HomePerfSub, "Штатный центр MECHREVO не запущен — переключение режимов недоступно");
+                    SetFg(_dyn.HomePerfSub, t.SubBrush);
+                }
+                else if (!s.HasFanStatus)
+                {
+                    SetText(_dyn.HomePerfSub, "Запрос текущего режима…");
+                    SetFg(_dyn.HomePerfSub, t.SubBrush);
+                }
+                else
+                {
+                    string prof = string.IsNullOrWhiteSpace(s.ProfileName) ? "—" : s.ProfileName;
+                    string sub = "Профиль " + prof + " · PL1 " + s.CpuPl1.ToString("0", Ru) + " Вт · PL2 " + s.CpuPl2.ToString("0", Ru) + " Вт";
+                    if (s.OverClocking) sub += " · OC";
+                    SetText(_dyn.HomePerfSub, sub);
+                    SetFg(_dyn.HomePerfSub, t.SubBrush);
+                }
+            }
+        }
+        catch (Exception ex) { Log.Error("Главная: режимы MECHREVO", ex); }
     }
 
     private FrameworkElement BuildHomePlayer(MediaSnapshot m)
@@ -319,6 +488,7 @@ public sealed partial class IslandWindow
             SetText(_dyn.RingBatVal, st.HasBattery ? $"{st.BatteryPercent}%" : "—");
         }
         UpdateHomeWeather();
+        UpdateHomePerformanceDynamic();
 
         if (_dyn.HomePlayerTitle != null)
         {
@@ -458,7 +628,7 @@ public sealed partial class IslandWindow
         {
             SetText(_dyn.StGpu, "—");
             _dyn.StGpuBar?.SetValue(0);
-            SetText(_dyn.StGpuLine, "Нет данных о GPU (счётчики производительности Windows недоступны)");
+            SetText(_dyn.StGpuLine, "Нет данных о GPU (счётчики Windows и центр MECHREVO недоступны)");
         }
 
         SetText(_dyn.StRam, $"{st.RamPercent:0}%");

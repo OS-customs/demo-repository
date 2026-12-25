@@ -21,18 +21,22 @@ public sealed class StatsService : IDisposable
 
     // GPU: НЕ вызываем nvml.dll из процесса — на этой машине его вызовы роняли приложение
     // с access violation после выхода из сна/гибернации будильника. Используем безопасные
-    // счётчики производительности Windows (PDH).
+    // счётчики производительности Windows (PDH), а температуру и резервные данные берём из CCU MECHREVO.
     private IntPtr _gpuQuery, _gpuEngineCounter, _gpuMemCounter;
-    private bool _gpuTried, _gpuOk, _gpuMemOk;
+    private bool _gpuTried, _gpuOk, _gpuMemOk, _ccuGpuSeen;
     private DateTime _nextGpuTry = DateTime.MinValue;
     private string _gpuName = "";
     private double _gpuMemTotalMb;
+    private double _ccuGpuUtil;
     private IntPtr _gpuEngineBuf, _gpuMemBuf;
     private int _gpuEngineBufCap, _gpuMemBufCap;
     private readonly Dictionary<int, bool> _pidIgnored = new();
 
     private const uint PdhFmtDouble = 0x00000200;
     private const uint PdhMoreData = 0x800007D2;
+
+    /// <summary>Снимок CCU MECHREVO (температура GPU; резервный источник загрузки GPU, если PDH недоступен).</summary>
+    public Func<CcuSnapshot>? CcuProvider { get; set; }
 
     public StatsSnapshot Current { get; private set; } = new();
     public event Action? Updated;
@@ -117,7 +121,7 @@ public sealed class StatsService : IDisposable
         Current.OnAc = p.ACLineStatus == 1;
     }
 
-    // ---------------- GPU (PDH) ----------------
+    // ---------------- GPU (PDH + CCU) ----------------
 
     /// <summary>Читает название дискретного адаптера и объём видеопамяти из реестра (безопасно, без драйверных вызовов).</summary>
     private void ReadAdapterInfo()
@@ -196,7 +200,19 @@ public sealed class StatsService : IDisposable
     private void UpdateGpu()
     {
         if (!_gpuTried || (!_gpuOk && DateTime.UtcNow >= _nextGpuTry)) InitGpu();
-        if (Current.GpuName.Length == 0 && _gpuName.Length > 0) Current.GpuName = _gpuName;
+        CcuSnapshot? cs = null;
+        try { cs = CcuProvider?.Invoke(); } catch { }
+        if (cs != null && cs.HasGpu)
+        {
+            _ccuGpuSeen = true;
+            _ccuGpuUtil = Math.Clamp(cs.GpuUsage, 0, 100);
+            if (cs.GpuTemp > 0.5) Current.GpuTemp = cs.GpuTemp;
+        }
+        if (Current.GpuName.Length == 0)
+        {
+            if (_gpuName.Length > 0) Current.GpuName = _gpuName;
+            else if (cs != null && cs.HasHardware && !string.IsNullOrWhiteSpace(cs.GraphicInfo)) Current.GpuName = cs.GraphicInfo.Trim();
+        }
         if (_gpuOk)
         {
             try
@@ -212,6 +228,11 @@ public sealed class StatsService : IDisposable
                 }
             }
             catch { }
+            Current.HasGpu = true;
+        }
+        else if (_ccuGpuSeen)
+        {
+            Current.GpuUtil = _ccuGpuUtil;
             Current.HasGpu = true;
         }
         else

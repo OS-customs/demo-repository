@@ -22,6 +22,7 @@ public sealed partial class IslandWindow
     {
         ResetWifiView();
         ResetBtView();
+        _ctrlVendorOpen = false;
         _ctrlAudioOpen = true;
         _audioViewSig = "";
         _audioError = "";

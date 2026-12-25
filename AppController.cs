@@ -35,6 +35,7 @@ public sealed class AppController : IDisposable
     private IntPtr _fgHook = IntPtr.Zero;
     private NativeMethods.WinEventDelegate? _fgHookProc;
     private int _fgCheckQueued;
+    private bool _ccuActive;
 
     private readonly Queue<AlertItem> _alertQueue = new();
     private DateTime _alertUntil = DateTime.MaxValue;
@@ -54,6 +55,8 @@ public sealed class AppController : IDisposable
     public ControlCenterService Control { get; }
     public WifiService Wifi { get; }
     public BluetoothService Bt { get; }
+    public CcuService Ccu { get; }
+    private int _ccuPending;
     private DispatcherTimer? _displayDebounce;
     private bool _sysEventsHooked;
     public List<MonitorInfo> Monitors { get; private set; } = new();
@@ -82,6 +85,9 @@ public sealed class AppController : IDisposable
         Control = new ControlCenterService(dispatcher);
         Wifi = new WifiService(dispatcher);
         Bt = new BluetoothService(dispatcher);
+        Ccu = new CcuService();
+        // Температуру GPU (и резервную загрузку, если PDH недоступен) берём из локального центра MECHREVO.
+        Stats.CcuProvider = () => Ccu.Snapshot;
     }
 
     private List<IslandWindow> Snapshot() => Windows.ToList();
@@ -115,6 +121,17 @@ public sealed class AppController : IDisposable
         Wifi.Updated += () => { foreach (var w in Snapshot()) w.OnWifiUpdated(); };
         Wifi.ConnectionChanged += () => { _ = Control.RefreshAsync(); };
         Bt.Updated += () => { foreach (var w in Snapshot()) w.OnBtUpdated(); };
+        Ccu.Updated += () =>
+        {
+            // события приходят из сетевого потока — схлопываем в одно обновление UI
+            if (System.Threading.Interlocked.Exchange(ref _ccuPending, 1) == 1) return;
+            _dispatcher.BeginInvoke(new Action(() =>
+            {
+                System.Threading.Interlocked.Exchange(ref _ccuPending, 0);
+                if (_exiting) return;
+                foreach (var w in Snapshot()) w.OnCcuUpdated();
+            }));
+        };
 
         Weather.Start();
         Stats.Start();
@@ -124,6 +141,7 @@ public sealed class AppController : IDisposable
         Clipboard.Start();
         Timers.Start();
         Control.Start();
+        Ccu.Start();
 
         // Показываем уведомления в острове вместо стандартных всплывающих окон Windows.
         _toastSuppressor = new ToastSuppressor(() => !_exiting && Settings.Enabled && (Settings.ShowNotifications || Settings.DoNotDisturb));
@@ -201,6 +219,7 @@ public sealed class AppController : IDisposable
                 if (_exiting) return;
                 Log.Info("Пробуждение системы: обновляю службы и окна");
                 try { Stats.OnResume(); } catch { }
+                try { Ccu.RequestReconnect(); } catch { }
                 OnDisplaySettingsChanged(this, EventArgs.Empty);
                 CheckForeground();
             }));
@@ -251,6 +270,7 @@ public sealed class AppController : IDisposable
     {
         _modes.Clear();
         _gameExe.Clear();
+        _ccuActive = false;
         CreateWindows();
         CheckForeground();
     }
@@ -273,11 +293,20 @@ public sealed class AppController : IDisposable
 
     private void SyncControlFast() => Control.SetFast(Windows.Any(w => w.IsShowingControlTab));
 
+    private void SyncCcuActive()
+    {
+        bool active = Windows.Any(w => w.IsShowingCcuControls);
+        if (active == _ccuActive) return;
+        _ccuActive = active;
+        Ccu.SetActive(active);
+    }
+
     /// <summary>Вызывается окном при открытии/смене вкладки/сворачивании: подстраивает активность сервисов под видимый UI.</summary>
     public void NotifyIslandUiChanged()
     {
         if (_exiting) return;
         SyncControlFast();
+        SyncCcuActive();
         SyncWifiService();
         SyncBtService();
     }
@@ -354,6 +383,8 @@ public sealed class AppController : IDisposable
         // Сменилось активное окно (или раскладка в нём) — сразу обновляем индикаторы простоя (РУС/ENG и т.п.).
         if (fgChanged) foreach (var w in Snapshot()) w.OnForegroundChanged();
 
+        // живая телеметрия MECHREVO нужна, пока открыта карточка острова (режимы на главной и в центре управления)
+        SyncCcuActive();
         SyncControlFast();
         SyncWifiService();
         SyncBtService();
@@ -885,5 +916,6 @@ public sealed class AppController : IDisposable
         try { Control.Dispose(); } catch { }
         try { Wifi.Dispose(); } catch { }
         try { Bt.Dispose(); } catch { }
+        try { Ccu.Dispose(); } catch { }
     }
 }

@@ -59,6 +59,7 @@ public sealed partial class IslandWindow
     {
         ResetBtView();
         ResetAudioView();
+        _ctrlVendorOpen = false;
         _ctrlWifiOpen = true;
         _wifiFormSsid = "";
         _wifiFormError = "";
