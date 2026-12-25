@@ -135,6 +135,9 @@ public sealed class AppController : IDisposable
 
         Weather.Start();
         Stats.Start();
+        // Стартовое правило «пауза в другом приложении не показывается» должно знать активное окно
+        // уже при первом опросе SMTC.
+        Media.SetForegroundExe(ForegroundDetector.Get()?.Exe ?? "");
         Media.Start();
         Notifications.Start();
         SyncNotificationPolling();
@@ -317,6 +320,10 @@ public sealed class AppController : IDisposable
     {
         if (_exiting) return;
         var fg = ForegroundDetector.Get();
+        // Медиа-правило: пауза из другого приложения не показывается. Своё окно (ввод текста в карточке)
+        // не считаем сменой приложения — оставляем прежний exe, чтобы пилюля не менялась во время ввода.
+        if (!ForegroundDetector.IsOwnProcessForeground())
+            Media.SetForegroundExe(fg?.Exe ?? "");
         string fgKey = fg == null ? "" : $"{fg.Hwnd}|{fg.Exe}|{fg.ClassName}";
         bool fgChanged = fgKey != _lastFgKey;
         _lastFgKey = fgKey;
