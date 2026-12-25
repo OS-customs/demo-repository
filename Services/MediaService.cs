@@ -17,9 +17,12 @@ public sealed class MediaService : IDisposable
     private GlobalSystemMediaTransportControlsSession? _session;
     private GlobalSystemMediaTransportControlsSession? _eventsSession;
     private bool _polling;
+    private bool _pollAgain;
     private string _lastArtKey = "";
     private ImageSource? _art;
     private string _lastSig = "";
+    private string _foregroundExe = "";
+    private string _suppressedAppId = "";
     private DateTime _lastInitTry = DateTime.MinValue;
     private DateTime _lastPollAt = DateTime.MinValue;
     private int _eventPollQueued;
@@ -43,6 +46,28 @@ public sealed class MediaService : IDisposable
     {
         _dispatcher = dispatcher;
         _audio = audio;
+    }
+
+    /// <summary>
+    /// Имя exe приложения на переднем плане (обновляет AppController при смене активного окна).
+    /// Нужно только для правила: видео/музыка на паузе из другого приложения в острове не показывается.
+    /// </summary>
+    public void SetForegroundExe(string? exe)
+    {
+        string norm = NormalizeExe(exe);
+        if (string.Equals(norm, _foregroundExe, StringComparison.OrdinalIgnoreCase)) return;
+        _foregroundExe = norm;
+        // До Start() таймер ещё не создан: просто запоминаем окно, первый опрос сделает Start().
+        if (_disposed || _timer == null) return;
+        if (_dispatcher.CheckAccess()) _ = PollAsync();
+        else _dispatcher.BeginInvoke(new Action(() => _ = PollAsync()));
+    }
+
+    private static string NormalizeExe(string? exe)
+    {
+        if (string.IsNullOrWhiteSpace(exe)) return "";
+        try { return System.IO.Path.GetFileName(exe.Trim()).ToLowerInvariant(); }
+        catch { return exe.Trim().ToLowerInvariant(); }
     }
 
     public void Start()
@@ -142,7 +167,8 @@ public sealed class MediaService : IDisposable
 
     private async Task PollAsync()
     {
-        if (_polling || _disposed) return;
+        if (_disposed) return;
+        if (_polling) { _pollAgain = true; return; }
         _polling = true;
         _lastPollAt = DateTime.UtcNow;
         try
@@ -158,6 +184,13 @@ public sealed class MediaService : IDisposable
         {
             _polling = false;
         }
+        // Пока шёл опрос, могла смениться активная сессия или приложение на переднем плане —
+        // повторяем сразу, без ожидания таймера, чтобы состояние не отставало на 1,5–3 с.
+        if (_pollAgain && !_disposed)
+        {
+            _pollAgain = false;
+            await PollAsync();
+        }
     }
 
     private async Task RefreshAsync()
@@ -167,21 +200,41 @@ public sealed class MediaService : IDisposable
         try
         {
             var list = mgr.GetSessions();
-            GlobalSystemMediaTransportControlsSession? playing = null, current = null;
+            GlobalSystemMediaTransportControlsSession? active = null, current = null, foregroundPaused = null;
             try { current = mgr.GetCurrentSession(); } catch { }
             foreach (var s in list)
             {
                 try
                 {
-                    if (s.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                    var st = s.GetPlaybackInfo().PlaybackStatus;
+                    if (st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+                        || st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing
+                        || st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Opened)
                     {
-                        playing = s;
+                        active = s;
                         break;
                     }
                 }
                 catch { }
             }
-            session = playing ?? current ?? (list.Count > 0 ? list[0] : null);
+            // На паузе сессия текущего приложения важнее системной «текущей»: если в фоне
+            // осталась пауза другого плеера, при возврате в своё приложение покажем именно его.
+            if (active == null && !string.IsNullOrEmpty(_foregroundExe))
+            {
+                foreach (var s in list)
+                {
+                    try
+                    {
+                        if (MediaAppMatcher.Matches(s.SourceAppUserModelId, _foregroundExe))
+                        {
+                            foregroundPaused = s;
+                            break;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            session = active ?? foregroundPaused ?? current ?? (list.Count > 0 ? list[0] : null);
         }
         catch { }
 
@@ -206,10 +259,67 @@ public sealed class MediaService : IDisposable
 
         _session = session;
         HookSession(session);
-        if (_timer != null && _timer.Interval != TimeSpan.FromMilliseconds(1500))
-            _timer.Interval = TimeSpan.FromMilliseconds(1500);
         string appId = "";
         try { appId = session.SourceAppUserModelId ?? ""; } catch { }
+
+        bool isPlaying = false, canNext = false, canPrev = false, shuffle = false;
+        int repeat = 0;
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus status = default;
+        try
+        {
+            var pb = session.GetPlaybackInfo();
+            status = pb.PlaybackStatus;
+            isPlaying = status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            canNext = pb.Controls.IsNextEnabled;
+            canPrev = pb.Controls.IsPreviousEnabled;
+            shuffle = pb.IsShuffleActive == true;
+            try { repeat = Convert.ToInt32(pb.AutoRepeatMode); } catch { repeat = 0; }
+        }
+        catch { }
+
+        // «Изменяется» (буферизация/перемотка) и «открыто» — ещё не пауза: в фоне не скрываем,
+        // чтобы пилюля играющего видео не мигала при буферизации.
+        bool explicitlyInactive = status != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+            && status != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing
+            && status != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Opened;
+
+        // Видео/музыка на паузе (или остановлено), а пользователь в другом приложении:
+        // остров не должен на такую сессию реагировать — ни медиа-пилюлей, ни плеером на главной.
+        // Сессию оставляем подключённой к событиям, чтобы она сразу вернулась после переключения
+        // обратно в это приложение или возобновления воспроизведения.
+        if (explicitlyInactive && !MediaAppMatcher.Matches(appId, _foregroundExe))
+        {
+            if (_suppressedAppId != appId)
+            {
+                _suppressedAppId = appId;
+                Log.Info($"SMTC: пауза не показывается — активно другое приложение ({FriendlyAppName(appId)}; окно: {(_foregroundExe.Length > 0 ? _foregroundExe : "рабочий стол")})");
+            }
+            _lastArtKey = "";
+            _art = null;
+            _lastSig = "";
+            // Якорь позиции сбрасываем: после возврата в приложение отсчёт начнётся заново от Position.
+            _timelineKey = "";
+            _lastRawPos = TimeSpan.MinValue;
+            _timelineWasPlaying = false;
+            _anchorPos = TimeSpan.Zero;
+            _anchorAt = DateTime.MinValue;
+            if (_timer != null && _timer.Interval != TimeSpan.FromMilliseconds(3000))
+                _timer.Interval = TimeSpan.FromMilliseconds(3000);
+            if (Current.HasMedia)
+            {
+                Current = new MediaSnapshot { IsMuted = _audio.IsMuted, Volume = _audio.Volume };
+                FireChanged(trackChanged: true);
+            }
+            return;
+        }
+
+        if (_suppressedAppId.Length > 0)
+        {
+            Log.Info($"SMTC: сессия снова показывается ({FriendlyAppName(appId)}; окно: {(_foregroundExe.Length > 0 ? _foregroundExe : "—")})");
+            _suppressedAppId = "";
+        }
+        if (_timer != null && _timer.Interval != TimeSpan.FromMilliseconds(1500))
+            _timer.Interval = TimeSpan.FromMilliseconds(1500);
 
         string title = "", artist = "", album = "";
         try
@@ -221,19 +331,6 @@ public sealed class MediaService : IDisposable
                 artist = (props.Artist ?? "").Trim();
                 album = (props.AlbumTitle ?? "").Trim();
             }
-        }
-        catch { }
-
-        bool isPlaying = false, canNext = false, canPrev = false, shuffle = false;
-        int repeat = 0;
-        try
-        {
-            var pb = session.GetPlaybackInfo();
-            isPlaying = pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            canNext = pb.Controls.IsNextEnabled;
-            canPrev = pb.Controls.IsPreviousEnabled;
-            shuffle = pb.IsShuffleActive == true;
-            try { repeat = Convert.ToInt32(pb.AutoRepeatMode); } catch { repeat = 0; }
         }
         catch { }
 
