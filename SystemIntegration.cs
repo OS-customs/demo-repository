@@ -264,4 +264,17 @@ public static class ForegroundDetector
         }
         catch { return null; }
     }
+
+    /// <summary>Активное окно принадлежит самому Top Island (например, идёт ввод текста в карточке).</summary>
+    public static bool IsOwnProcessForeground()
+    {
+        try
+        {
+            IntPtr h = NativeMethods.GetForegroundWindow();
+            if (h == IntPtr.Zero) return false;
+            NativeMethods.GetWindowThreadProcessId(h, out uint pid);
+            return pid == (uint)Environment.ProcessId;
+        }
+        catch { return false; }
+    }
 }
