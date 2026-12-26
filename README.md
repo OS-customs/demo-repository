@@ -101,7 +101,7 @@ eddb04389ab145c67a40075aba48edc29fc7cb73c3bf0cea54de3944858c46fc  TopIsland_Inst
 71852b02e71eeb09104cc0327d4453896d1ebf0a498211d7a98d11f1785d14af  README.txt
 ```
 
-Репозиторий приватный: ссылки открываются в браузере, где выполнен вход в GitHub-аккаунт с доступом к `OS-customs/demo-repository`.
+Репозиторий публичный: ссылки доступны без входа в GitHub.
 
 ## Установка
 
@@ -154,4 +154,4 @@ dotnet publish TopIsland.csproj -c Release -r win-x64 --self-contained true -o p
 .\publish\TopIsland.exe --watchdog
 ```
 
-- Актуальный исходный код — в ветке `add-badges-to-readme`; тег `v0.0.1` указывает на коммит с этим README.
+- Актуальный исходный код — в ветке `add-badges-to-readme`; релиз `v0.0.1` собран из коммита `e6b20e7`.
