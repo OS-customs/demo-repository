@@ -32,7 +32,37 @@ public sealed partial class IslandWindow
     private ProgressBarLite? _pillProgress;
     private bool _timerEngaged;
     private long _pillNetNextAt, _pillBatNextAt, _pillVolNextAt;
+    // Горячая пара Idle ↔ Compact (переключение окон): готовые визуалы переиспользуются
+    // без пересоздания дерева WPF на каждой смене активного приложения.
+    private PillDyn? _idlePillDyn, _compactPillDyn;
+    private FrameworkElement? _idlePillVisual, _compactPillVisual;
     private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    private void InvalidatePillCache()
+    {
+        _idlePillVisual = null;
+        _compactPillVisual = null;
+        _idlePillDyn = null;
+        _compactPillDyn = null;
+    }
+
+    private void ActivateCachedPill(FrameworkElement visual, PillDyn dyn)
+    {
+        _pill = dyn;
+        if (_idlePillVisual != null)
+            _idlePillVisual.Visibility = ReferenceEquals(_idlePillVisual, visual) ? Visibility.Visible : Visibility.Collapsed;
+        if (_compactPillVisual != null)
+            _compactPillVisual.Visibility = ReferenceEquals(_compactPillVisual, visual) ? Visibility.Visible : Visibility.Collapsed;
+        // Убираем из дерева только посторонние (некэшированные) визуалы; второй кэш остаётся
+        // подключённым, но Collapsed — возврат к нему не требует повторной сборки.
+        for (int i = _pillRoot.Children.Count - 1; i >= 0; i--)
+        {
+            var ch = _pillRoot.Children[i];
+            if (!ReferenceEquals(ch, visual) && !ReferenceEquals(ch, _idlePillVisual) && !ReferenceEquals(ch, _compactPillVisual))
+                _pillRoot.Children.RemoveAt(i);
+        }
+        if (!_pillRoot.Children.Contains(visual)) _pillRoot.Children.Add(visual);
+    }
 
     private static string DateLabel(DateTime now)
     {
@@ -49,12 +79,40 @@ public sealed partial class IslandWindow
         var t = T;
         // Старый эквалайзер мог остаться активным: останавливаем его таймер до замены.
         if (_pill.Eq != null) _pill.Eq.Active = false;
-        _pill = new PillDyn();
         _pillProgress = null;
-        _pillRoot.Children.Clear();
         _pillRoot.Background = ClearBrush;
         _pillSig = "";
 
+        if (_pillKind == PillKind.Idle)
+        {
+            if (_idlePillVisual == null || _idlePillDyn == null)
+            {
+                _idlePillDyn = new PillDyn();
+                // Первый показ нового визуала — сразу обновить все индикаторы без ожидания троттлов.
+                _pillNetNextAt = 0;
+                _pillVolNextAt = 0;
+                _pillBatNextAt = 0;
+                _idlePillVisual = BuildIdlePill(t, _idlePillDyn);
+            }
+            ActivateCachedPill(_idlePillVisual, _idlePillDyn);
+            UpdatePillDynamic();
+            return;
+        }
+
+        if (_pillKind == PillKind.Compact)
+        {
+            if (_compactPillVisual == null || _compactPillDyn == null)
+            {
+                _compactPillDyn = new PillDyn();
+                _compactPillVisual = BuildCompactPill(t);
+            }
+            ActivateCachedPill(_compactPillVisual, _compactPillDyn);
+            UpdatePillDynamic();
+            return;
+        }
+
+        _pill = new PillDyn();
+        _pillRoot.Children.Clear();
         FrameworkElement content = _pillKind switch
         {
             PillKind.Media => BuildMediaPill(t),
@@ -62,28 +120,26 @@ public sealed partial class IslandWindow
             PillKind.Timer => BuildTimerPill(t),
             PillKind.Stopwatch => BuildStopwatchPill(t),
             PillKind.Game => BuildGamePill(t),
-            PillKind.Compact => BuildCompactPill(t),
-            _ => BuildIdlePill(t),
+            _ => BuildIdlePill(t, _pill),
         };
-        Grid.SetRow(content, 0);
         _pillRoot.Children.Add(content);
-        UpdatePillDynamic(force: true);
+        UpdatePillDynamic();
     }
 
-    private FrameworkElement BuildIdlePill(ThemeRuntime t)
+    private FrameworkElement BuildIdlePill(ThemeRuntime t, PillDyn d)
     {
         var now = DateTime.Now;
         var dot = new Ellipse { Width = 8, Height = 8, Fill = t.AccentBrush, VerticalAlignment = VerticalAlignment.Center };
-        _pill.Time = Ui.Text(now.ToString("HH:mm"), 17, t.TextBrush, FontWeights.SemiBold, Ui.DisplayFont);
-        _pill.Date = Ui.Text(DateLabel(now), 12.5, t.SubBrush, FontWeights.Medium);
+        d.Time = Ui.Text(now.ToString("HH:mm"), 17, t.TextBrush, FontWeights.SemiBold, Ui.DisplayFont);
+        d.Date = Ui.Text(DateLabel(now), 12.5, t.SubBrush, FontWeights.Medium);
         var sep = new Ellipse { Width = 3, Height = 3, Fill = t.SubBrush, Opacity = 0.5, VerticalAlignment = VerticalAlignment.Center };
 
-        _pill.Glyph = new WeatherGlyph { Width = 19, Height = 19, Size = 19, Category = _c.Weather.Current.Category, Margin = new Thickness(0, 0, 3, 0) };
-        _pill.Weather = Ui.Text(_c.Weather.Current.TempText, 12.5, t.SubBrush, FontWeights.Medium);
+        d.Glyph = new WeatherGlyph { Width = 19, Height = 19, Size = 19, Category = _c.Weather.Current.Category, Margin = new Thickness(0, 0, 3, 0) };
+        d.Weather = Ui.Text(_c.Weather.Current.TempText, 12.5, t.SubBrush, FontWeights.Medium);
 
         var weather = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        weather.Children.Add(_pill.Glyph);
-        weather.Children.Add(_pill.Weather);
+        weather.Children.Add(d.Glyph);
+        weather.Children.Add(d.Weather);
 
         // Правая группа — бывшие индикаторы системного трея (сам трей свёрнут до одной стрелки).
         var divider = new Border
@@ -91,36 +147,36 @@ public sealed partial class IslandWindow
             Width = 1, Height = 15, Background = A(t.Subtext, 0.22),
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0),
         };
-        _pill.Lang = Ui.Text(TrayIndicators.KeyboardLayoutLabel(), 11.5, t.SubBrush, FontWeights.SemiBold);
-        _pill.Lang.VerticalAlignment = VerticalAlignment.Center;
-        _pill.Lang.Margin = new Thickness(0, 0, 9, 0);
-        _pill.Lang.MinWidth = 26;
-        _pill.Lang.TextAlignment = TextAlignment.Center;
+        d.Lang = Ui.Text(TrayIndicators.KeyboardLayoutLabel(), 11.5, t.SubBrush, FontWeights.SemiBold);
+        d.Lang.VerticalAlignment = VerticalAlignment.Center;
+        d.Lang.Margin = new Thickness(0, 0, 9, 0);
+        d.Lang.MinWidth = 26;
+        d.Lang.TextAlignment = TextAlignment.Center;
 
-        _pill.WifiIcon = Icons.Make(Icons.Wifi, 15, t.TextBrush);
-        _pill.WifiIcon.Margin = new Thickness(0, 0, 9, 0);
+        d.WifiIcon = Icons.Make(Icons.Wifi, 15, t.TextBrush);
+        d.WifiIcon.Margin = new Thickness(0, 0, 9, 0);
 
-        _pill.VolIcon = Icons.Make(Icons.Volume, 15, t.TextBrush);
-        _pill.VolIcon.Margin = new Thickness(0, 0, 3, 0);
-        _pill.VolText = Ui.Text("—", 12, t.SubBrush, FontWeights.SemiBold, Ui.DisplayFont);
-        _pill.VolText.VerticalAlignment = VerticalAlignment.Center;
-        _pill.VolText.Margin = new Thickness(0, 0, 9, 0);
+        d.VolIcon = Icons.Make(Icons.Volume, 15, t.TextBrush);
+        d.VolIcon.Margin = new Thickness(0, 0, 3, 0);
+        d.VolText = Ui.Text("—", 12, t.SubBrush, FontWeights.SemiBold, Ui.DisplayFont);
+        d.VolText.VerticalAlignment = VerticalAlignment.Center;
+        d.VolText.Margin = new Thickness(0, 0, 9, 0);
         var vol = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        vol.Children.Add(_pill.VolIcon);
-        vol.Children.Add(_pill.VolText);
+        vol.Children.Add(d.VolIcon);
+        vol.Children.Add(d.VolText);
 
         // На настольном ПК без батареи индикатор не показываем вовсе.
         bool hasBattery = TrayIndicators.TryGetBattery(out _, out _);
         StackPanel? bat = null;
         if (hasBattery)
         {
-            _pill.BatIcon = Icons.Make(Icons.Battery, 18, t.TextBrush);
-            _pill.BatIcon.Margin = new Thickness(0, 0, 3, 0);
-            _pill.BatText = Ui.Text("—", 12, t.SubBrush, FontWeights.SemiBold, Ui.DisplayFont);
-            _pill.BatText.VerticalAlignment = VerticalAlignment.Center;
+            d.BatIcon = Icons.Make(Icons.Battery, 18, t.TextBrush);
+            d.BatIcon.Margin = new Thickness(0, 0, 3, 0);
+            d.BatText = Ui.Text("—", 12, t.SubBrush, FontWeights.SemiBold, Ui.DisplayFont);
+            d.BatText.VerticalAlignment = VerticalAlignment.Center;
             bat = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            bat.Children.Add(_pill.BatIcon);
-            bat.Children.Add(_pill.BatText);
+            bat.Children.Add(d.BatIcon);
+            bat.Children.Add(d.BatText);
         }
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
@@ -129,10 +185,10 @@ public sealed partial class IslandWindow
             if (e is FrameworkElement fe) fe.Margin = new Thickness(0, 0, gap, 0);
             row.Children.Add(e);
         }
-        Add(dot); Add(_pill.Time); Add(sep); Add(_pill.Date); Add(weather, 10);
+        Add(dot); Add(d.Time); Add(sep); Add(d.Date); Add(weather, 10);
         row.Children.Add(divider);
-        row.Children.Add(_pill.Lang);
-        row.Children.Add(_pill.WifiIcon);
+        row.Children.Add(d.Lang);
+        row.Children.Add(d.WifiIcon);
         row.Children.Add(vol);
         if (bat != null) row.Children.Add(bat);
         var g = new Grid();
@@ -257,7 +313,7 @@ public sealed partial class IslandWindow
     private FrameworkElement BuildAlertPill(ThemeRuntime t)
     {
         var a = _c.CurrentAlert;
-        if (a == null) return BuildIdlePill(t);
+        if (a == null) return BuildIdlePill(t, _pill);
 
         var g = new Grid { Margin = new Thickness(8, 0, 14, 0) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -305,8 +361,9 @@ public sealed partial class IslandWindow
     private FrameworkElement BuildCompactPill(ThemeRuntime t)
     {
         // Маленький «язычок» у верхней кромки: не мешает вкладкам браузера и другим окнам, клик открывает карточку.
+        // Размер совпадает с видимой полоской (30×4 DIP): вне неё в layered-окне нет непрозрачных пикселей.
         var g = new Grid();
-        var bar = Ui.Round(t.Brush(ThemeRuntime.WithAlpha(t.Accent, 0.9)), 2.5, null);
+        var bar = Ui.Round(t.Brush(ThemeRuntime.WithAlpha(t.Accent, 0.9)), 2, null);
         bar.Width = 30;
         bar.Height = 4;
         bar.HorizontalAlignment = HorizontalAlignment.Center;
