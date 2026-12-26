@@ -1,6 +1,6 @@
-# Top Island 0.0.1
+# Top Island 1.0.0
 
-**Top Island** — автономный виджет рабочего стола для Windows 10/11 в стиле Dynamic Island: компактная капсула у верхнего края экрана, которая раскрывается в карточку с вкладками и сама сворачивается, когда перестаёт быть нужной. Версия — **0.0.1**.
+**Top Island** — автономный виджет рабочего стола для Windows 10/11 в стиле Dynamic Island: компактная капсула у верхнего края экрана, которая раскрывается в карточку с вкладками и сама сворачивается, когда перестаёт быть нужной. Версия — **1.0.0**.
 
 Приложение написано на C# (WPF, .NET 9), собирается как self-contained сборка под `win-x64` и не требует установленного .NET на целевом компьютере. Сам виджет работает без прав администратора; права нужны только установщику и деинсталлятору.
 
@@ -75,7 +75,7 @@
 - Один экземпляр приложения; обработка пробуждения системы и изменения состава дисплеев.
 - Погода: Open-Meteo (Санкт-Петербург). Пинг: ICMP до `1.1.1.1`. Остальные данные — локальные (Windows API, WMI, Core Audio, WLAN API, SMTC, журнал уведомлений). Телеметрия и реклама никуда не отправляются.
 
-## Что нового в сборке 0.0.1
+## Что нового в сборке 1.0.0
 
 - Оптимизированы анимации капсулы и переключения состояний: кэширование визуалов Idle/Compact, `RenderTransform` вместо `LayoutTransform`, обновление «только если изменилось», асинхронная кэшируемая проверка доступности сети, ускоренное затухание геометрии.
 - Исправлен перехват кликов компактной капсулой: кликабелен только маленький язычок, всё вокруг прозрачно для мыши.
@@ -87,10 +87,10 @@
 
 | Файл | Что это | Размер |
 |---|---|---:|
-| [TopIslandSetup.exe](https://github.com/OS-customs/top-island/releases/download/v0.0.1/TopIslandSetup.exe) | Установщик (запросит права администратора) | 225 437 696 Б |
-| [TopIsland_Install.zip](https://github.com/OS-customs/top-island/releases/download/v0.0.1/TopIsland_Install.zip) | Архив: установщик, деинсталлятор, `README.txt` | 225 494 874 Б |
-| [TopIslandUninstall.exe](https://github.com/OS-customs/top-island/releases/download/v0.0.1/TopIslandUninstall.exe) | Удаление приложения | 45 568 Б |
-| [README.txt](https://github.com/OS-customs/top-island/releases/download/v0.0.1/README.txt) | Подробная инструкция по установке и удалению | 11 152 Б |
+| [TopIslandSetup.exe](https://github.com/OS-customs/top-island/releases/download/v1.0.0/TopIslandSetup.exe) | Установщик (запросит права администратора) | 225 437 696 Б |
+| [TopIsland_Install.zip](https://github.com/OS-customs/top-island/releases/download/v1.0.0/TopIsland_Install.zip) | Архив: установщик, деинсталлятор, `README.txt` | 225 494 874 Б |
+| [TopIslandUninstall.exe](https://github.com/OS-customs/top-island/releases/download/v1.0.0/TopIslandUninstall.exe) | Удаление приложения | 45 568 Б |
+| [README.txt](https://github.com/OS-customs/top-island/releases/download/v1.0.0/README.txt) | Подробная инструкция по установке и удалению | 11 152 Б |
 
 Контрольные суммы SHA-256:
 
@@ -154,4 +154,4 @@ dotnet publish TopIsland.csproj -c Release -r win-x64 --self-contained true -o p
 .\publish\TopIsland.exe --watchdog
 ```
 
-- Актуальный исходный код — в ветке `add-badges-to-readme`; релиз `v0.0.1` собран из коммита `e6b20e7`.
+- Актуальный исходный код — в ветке `add-badges-to-readme`; релиз `v1.0.0` собран из коммита `e6b20e7`.
