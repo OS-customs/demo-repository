@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using TopIsland.Services;
 
@@ -31,7 +30,7 @@ public sealed partial class IslandWindow : Window
     private readonly Border _revealStrip;
     private Grid _host = null!;
     private Border _bg = null!;
-    private DropShadowEffect _shadow = null!;
+    private bool _bareCompact;
     private Grid _content = null!;
     private Grid _pillLayer = null!;
     private Grid _pillRoot = null!;
@@ -273,32 +272,25 @@ public sealed partial class IslandWindow : Window
         _root.ClipToBounds = true;
         Content = _root;
 
+        // RenderTransform вместо LayoutTransform: масштаб не участвует в measure/arrange,
+        // анимация размеров не пересчитывает раскладку лишний раз.
         _host = new Grid
         {
             Width = _curW,
             Height = _curH,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            LayoutTransform = new ScaleTransform(_scale, _scale),
+            RenderTransform = new ScaleTransform(_scale, _scale),
             IsHitTestVisible = true,
         };
-        RenderOptions.SetBitmapScalingMode(_host, BitmapScalingMode.HighQuality);
 
-        _shadow = new DropShadowEffect
-        {
-            BlurRadius = 26,
-            ShadowDepth = 7,
-            Direction = 270,
-            Color = Colors.Black,
-            Opacity = 0.38,
-            RenderingBias = RenderingBias.Performance,
-        };
+        // Без DropShadowEffect: в полупрозрачном layered-окне любой пиксель тени с alpha > 0
+        // становится частью области захвата мыши и блокирует клики по вкладкам под островом.
         _bg = new Border
         {
             CornerRadius = new CornerRadius(_curR),
             BorderThickness = new Thickness(1),
             SnapsToDevicePixels = true,
-            Effect = _shadow,
         };
 
         _content = new Grid { ClipToBounds = true, Background = null };
@@ -416,20 +408,37 @@ public sealed partial class IslandWindow : Window
     private void ApplyBrushes()
     {
         var t = T;
-        _bg.Background = t.BgBrush;
-        _bg.BorderBrush = t.BorderBrush;
+        if (_bareCompact)
+        {
+            // В компактном режиме фон и рамка прозрачны: клики проходят сквозь всё, кроме самого язычка.
+            _bg.Background = Brushes.Transparent;
+            _bg.BorderBrush = Brushes.Transparent;
+        }
+        else
+        {
+            _bg.Background = t.BgBrush;
+            _bg.BorderBrush = t.BorderBrush;
+        }
         _revealStrip.Background = t.Brush(ThemeRuntime.WithAlpha(t.Accent, 0.55));
+    }
+
+    private void ApplySurfaceStyle(bool bareCompact)
+    {
+        if (_bareCompact == bareCompact) return;
+        _bareCompact = bareCompact;
+        _bg.BorderThickness = new Thickness(bareCompact ? 0 : 1);
+        ApplyBrushes();
     }
 
     private void ApplyScale()
     {
         _scale = Math.Clamp(_c.Settings.Scale, 0.8, 1.2);
-        if (_host.LayoutTransform is ScaleTransform st)
+        if (_host.RenderTransform is ScaleTransform st)
         {
             st.ScaleX = _scale;
             st.ScaleY = _scale;
         }
-        else _host.LayoutTransform = new ScaleTransform(_scale, _scale);
+        else _host.RenderTransform = new ScaleTransform(_scale, _scale);
         QueueMeasure();
     }
 
@@ -463,6 +472,7 @@ public sealed partial class IslandWindow : Window
     {
         ApplyBrushes();
         ApplyScale();
+        InvalidatePillCache();
         _pillSig = "";
         UpdatePillKind(force: true);
         RefreshCardBody(force: true);
@@ -475,6 +485,7 @@ public sealed partial class IslandWindow : Window
         ApplyScale();
         if (rebuild)
         {
+            InvalidatePillCache();
             _pillSig = "";
             UpdatePillKind(force: true);
             RefreshCardBody(force: true);
@@ -509,7 +520,8 @@ public sealed partial class IslandWindow : Window
     public void OnForegroundChanged()
     {
         if (_closed) return;
-        if (_pillKind == PillKind.Idle) UpdatePillDynamic(force: true);
+        // Без force: сеть/звук/батарея обновятся по своим троттлам, на смене окна не блокируем UI.
+        if (_pillKind == PillKind.Idle) UpdatePillDynamic();
     }
 
     /// <summary>Компактный «язычок» у верхней кромки, когда окно приложения перекрывает обычную пилюлю.</summary>
@@ -538,8 +550,11 @@ public sealed partial class IslandWindow : Window
 
     public void OnMediaTrackChanged()
     {
+        var prevKind = _pillKind;
         UpdatePillKind();
-        if (_pillKind == PillKind.Media) { RebuildPill(); }
+        // Если вид уже был Media, UpdatePillKind не перестраивал пилюлю — делаем это для новой обложки/трека.
+        // При смене вида (Idle → Media) RebuildPill уже выполнен внутри UpdatePillKind.
+        if (_pillKind == PillKind.Media && prevKind == PillKind.Media) { RebuildPill(); }
         if (_expanded && _alertViewItem == null && _tab == 0)
         {
             RefreshCardBody(force: true);
@@ -773,11 +788,11 @@ public sealed partial class IslandWindow : Window
         PillKind.Timer => 276,
         PillKind.Stopwatch => 290,
         PillKind.Game => 448,
-        PillKind.Compact => 64,
+        PillKind.Compact => 30,
         _ => 252,
     };
 
-    private double PillHeight(PillKind k) => k == PillKind.Alert ? 54 : (k == PillKind.Compact ? 14 : 44);
+    private double PillHeight(PillKind k) => k == PillKind.Alert ? 54 : (k == PillKind.Compact ? 4 : 44);
 
     private PillKind ComputePillKind()
     {
@@ -918,13 +933,13 @@ public sealed partial class IslandWindow : Window
 
     private static double EaseOut(double t) => 1 - Math.Pow(1 - t, 3);
 
-    /// <summary>Запускает кадровый таймер (15 мс) только когда есть что анимировать/пересчитывать.</summary>
+    /// <summary>Запускает кадровый таймер (16 мс) только когда есть что анимировать/пересчитывать.</summary>
     private void RequestFrames()
     {
         if (_closed || !IsLoaded) return;
         if (_frameTimer == null)
         {
-            _frameTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher) { Interval = TimeSpan.FromMilliseconds(15) };
+            _frameTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher) { Interval = TimeSpan.FromMilliseconds(16) };
             _frameTimer.Tick += (_, _) => FrameTick();
         }
         if (_frameRunning) return;
@@ -970,9 +985,9 @@ public sealed partial class IslandWindow : Window
     private bool StepGeometry(double dt)
     {
         double targetExp = _expanded ? 1.0 : 0.0;
-        double k = 1 - Math.Pow(1 - 0.26, dt / 0.015);
+        double k = 1 - Math.Pow(1 - 0.34, dt / 0.016);
         _exp += (targetExp - _exp) * k;
-        if (Math.Abs(targetExp - _exp) < 0.0025) _exp = targetExp;
+        if (Math.Abs(targetExp - _exp) < 0.0035) _exp = targetExp;
 
         if (_expanded && _measureCard) MeasureCardNow();
 
@@ -989,9 +1004,9 @@ public sealed partial class IslandWindow : Window
         _curTop += (topTarget - _curTop) * k * 1.05;
 
         bool settled = _exp == targetExp
-            && Math.Abs(_curW - tw) < 0.08
-            && Math.Abs(_curH - th) < 0.08
-            && Math.Abs(_curR - targetR) < 0.08
+            && Math.Abs(_curW - tw) < 0.12
+            && Math.Abs(_curH - th) < 0.12
+            && Math.Abs(_curR - targetR) < 0.12
             && Math.Abs(_curTop - topTarget) < 0.08
             && !(_expanded && _measureCard);
 
@@ -1009,11 +1024,23 @@ public sealed partial class IslandWindow : Window
     private void ApplyFrameState()
     {
         _curScale = _scale;
-        _host.Width = Math.Max(48, _curW);
-        _host.Height = Math.Max(10, _curH);
-        _bg.CornerRadius = new CornerRadius(Math.Max(2, Math.Min(_curR, _curH / 2.0)));
-        Canvas.SetLeft(_host, (WinW - _host.Width * _scale) / 2.0);
-        Canvas.SetTop(_host, _curTop);
+        double w = Math.Max(30, _curW);
+        double h = Math.Max(4, _curH);
+        if (Math.Abs(_host.Width - w) > 0.01) _host.Width = w;
+        if (Math.Abs(_host.Height - h) > 0.01) _host.Height = h;
+
+        double r = Math.Max(2, Math.Min(_curR, h / 2.0));
+        if (Math.Abs(_bg.CornerRadius.TopLeft - r) > 0.01) _bg.CornerRadius = new CornerRadius(r);
+
+        double left = (WinW - w * _scale) / 2.0;
+        double curLeft = Canvas.GetLeft(_host);
+        if (double.IsNaN(curLeft) || Math.Abs(curLeft - left) > 0.01) Canvas.SetLeft(_host, left);
+        double curTop = Canvas.GetTop(_host);
+        if (double.IsNaN(curTop) || Math.Abs(curTop - _curTop) > 0.01) Canvas.SetTop(_host, _curTop);
+
+        // В свёрнутом компактном состоянии окно не рисует тёмную подложку/рамку/тень:
+        // непрозрачен только сам акцентный язычок, остальные пиксели (alpha=0) пропускают клики.
+        ApplySurfaceStyle(!_expanded && _pillKind == PillKind.Compact && _exp <= 0.02);
 
         // content cross-fade
         double pillOp = Math.Clamp(1 - _exp * 2.1, 0, 1);
