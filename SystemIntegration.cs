@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using TopIsland.Services;
@@ -181,10 +183,42 @@ public static class TrayIndicators
         catch { return false; }
     }
 
+    // Перечисление сетевых интерфейсов может занимать десятки миллисекунд (особенно при смене сети),
+    // поэтому на UI-потоке отдаём кэш, а обновление уводим в фоновую задачу.
+    private static int _internetKnown;
+    private static int _internetRefreshing;
+    private static long _internetNextRefreshAt;
+    private static volatile bool _internetAvailable;
+
     public static bool HasInternet()
     {
-        try { return System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(); }
-        catch { return false; }
+        long now = Environment.TickCount64;
+        if (Volatile.Read(ref _internetKnown) == 0)
+        {
+            bool initial;
+            try { initial = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(); }
+            catch { initial = false; }
+            _internetAvailable = initial;
+            Volatile.Write(ref _internetNextRefreshAt, now + 3000);
+            Volatile.Write(ref _internetKnown, 1);
+            return initial;
+        }
+        if (now >= Volatile.Read(ref _internetNextRefreshAt)
+            && Interlocked.CompareExchange(ref _internetRefreshing, 1, 0) == 0)
+        {
+            Volatile.Write(ref _internetNextRefreshAt, now + 3000);
+            Task.Run(() =>
+            {
+                try { _internetAvailable = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(); }
+                catch { }
+                finally
+                {
+                    Volatile.Write(ref _internetNextRefreshAt, Environment.TickCount64 + 3000);
+                    Volatile.Write(ref _internetRefreshing, 0);
+                }
+            });
+        }
+        return _internetAvailable;
     }
 }
 
