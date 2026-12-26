@@ -87,10 +87,10 @@
 
 | Файл | Что это | Размер |
 |---|---|---:|
-| [TopIslandSetup.exe](https://github.com/OS-customs/demo-repository/releases/download/v0.0.1/TopIslandSetup.exe) | Установщик (запросит права администратора) | 225 437 696 Б |
-| [TopIsland_Install.zip](https://github.com/OS-customs/demo-repository/releases/download/v0.0.1/TopIsland_Install.zip) | Архив: установщик, деинсталлятор, `README.txt` | 225 494 874 Б |
-| [TopIslandUninstall.exe](https://github.com/OS-customs/demo-repository/releases/download/v0.0.1/TopIslandUninstall.exe) | Удаление приложения | 45 568 Б |
-| [README.txt](https://github.com/OS-customs/demo-repository/releases/download/v0.0.1/README.txt) | Подробная инструкция по установке и удалению | 11 152 Б |
+| [TopIslandSetup.exe](https://github.com/OS-customs/top-island/releases/download/v0.0.1/TopIslandSetup.exe) | Установщик (запросит права администратора) | 225 437 696 Б |
+| [TopIsland_Install.zip](https://github.com/OS-customs/top-island/releases/download/v0.0.1/TopIsland_Install.zip) | Архив: установщик, деинсталлятор, `README.txt` | 225 494 874 Б |
+| [TopIslandUninstall.exe](https://github.com/OS-customs/top-island/releases/download/v0.0.1/TopIslandUninstall.exe) | Удаление приложения | 45 568 Б |
+| [README.txt](https://github.com/OS-customs/top-island/releases/download/v0.0.1/README.txt) | Подробная инструкция по установке и удалению | 11 152 Б |
 
 Контрольные суммы SHA-256:
 
