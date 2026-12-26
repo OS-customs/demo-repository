@@ -376,11 +376,14 @@ public sealed class AppController : IDisposable
             if (win != null)
             {
                 bool compact = Settings.AdaptiveCompact && mode == IslandMode.Normal && fg != null && OverlapsTopZone(fg, mon);
-                string csig = $"{(fg == null ? "fg=null" : $"fg={fg.Exe}/{fg.ClassName} rect={fg.Rect.Left},{fg.Rect.Top},{fg.Rect.Right},{fg.Rect.Bottom}")} mode={mode} compact={compact} adaptive={Settings.AdaptiveCompact} mon={mon.DeviceName} cx={mon.CenterX} scale={mon.Scale}";
-                if (!_lastCompactLog.TryGetValue(mon.DeviceName, out var prevCompactLog) || prevCompactLog != csig)
+                // Пишем в журнал только фактические переходы режима/компактности, а не каждую смену окна:
+                // синхронная запись в файл на каждом Alt-Tab больше не тормозит переключение приложений.
+                string stateSig = $"mode={mode} compact={compact} adaptive={Settings.AdaptiveCompact}";
+                if (!_lastCompactLog.TryGetValue(mon.DeviceName, out var prevCompactLog) || prevCompactLog != stateSig)
                 {
-                    _lastCompactLog[mon.DeviceName] = csig;
-                    Log.Info("Compact: " + csig);
+                    _lastCompactLog[mon.DeviceName] = stateSig;
+                    string fgDesc = fg == null ? "fg=null" : $"fg={fg.Exe}/{fg.ClassName} rect={fg.Rect.Left},{fg.Rect.Top},{fg.Rect.Right},{fg.Rect.Bottom}";
+                    Log.Info($"Compact: {fgDesc} {stateSig} mon={mon.DeviceName} cx={mon.CenterX} scale={mon.Scale}");
                 }
                 win.SetMode(mode);
                 win.SetCompact(compact);
