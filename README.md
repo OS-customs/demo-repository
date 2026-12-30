@@ -18,17 +18,17 @@
 |---|---|---:|
 | [TopIsland.exe](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland.exe) | Виджет Top Island (Rust, отдельный exe) | 704 512 Б |
 | [MacDock.exe](https://github.com/OS-customs/top-island/releases/download/v1.1.0/MacDock.exe) | Док-панель в стиле macOS (Rust, отдельный exe) | 588 288 Б |
-| [TopIsland-1.1.0-win64.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-win64.zip) | Архив: `TopIsland.exe`, `MacDock.exe`, `README.txt` | 673 588 Б |
-| [TopIsland-1.1.0-source.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-source.zip) | Исходный код на Rust (воркспейс `common`, `topisland`, `macdock`) | 117 149 Б |
+| [TopIsland-1.1.0-win64.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-win64.zip) | Архив: `TopIsland.exe`, `MacDock.exe`, `README.txt` | 673 641 Б |
+| [TopIsland-1.1.0-source.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-source.zip) | Исходный код на Rust (воркспейс `common`, `topisland`, `macdock`) | 117 166 Б |
 | [README.txt](https://github.com/OS-customs/top-island/releases/download/v1.1.0/README.txt) | Инструкция по установке и описание сборки | 10 396 Б |
 
 Контрольные суммы SHA-256:
 
 ```text
 8e579dc6cbb773a0cb137266d2bf458b952f2915d41f86cae433da34b230cf4d  TopIsland.exe
-ff7f1323bae8fa52f9b809920e6bc02afcfa5af85c6e4a1e1c9e0ae0d5f202e8  MacDock.exe
-6ce555c141cac77af0fdaa5b1bf9cdda02bed4801c9f441d96773f96d96bd77d  TopIsland-1.1.0-win64.zip
-98172c2f1bda9661f50a812dd711cb1b2ade249a36662fa151a43132708e9702  TopIsland-1.1.0-source.zip
+51252ab35ebfd29e77065843d703d334dc75a1cfa38d84e2b4964a79e1bac4d2  MacDock.exe
+d649cbaacdb5483c8c8c7eac04286e720a6b88753d3bc13c4706a1ffed6d3923  TopIsland-1.1.0-win64.zip
+af73bcf988f132bb05d9b79a9b099e4269ee18130d008eda94129cec5cc1ec09  TopIsland-1.1.0-source.zip
 49ee7a0ec09781ee22a68bfa081516512480971dea79aa348103ea59c0e4491c  README.txt
 ```
 
@@ -122,8 +122,8 @@ ff7f1323bae8fa52f9b809920e6bc02afcfa5af85c6e4a1e1c9e0ae0d5f202e8  MacDock.exe
 |---|---|---:|
 | [TopIsland.exe](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland.exe) | Виджет Top Island (Rust) | 704 512 Б |
 | [MacDock.exe](https://github.com/OS-customs/top-island/releases/download/v1.1.0/MacDock.exe) | Док-панель MacDock (Rust) | 588 288 Б |
-| [TopIsland-1.1.0-win64.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-win64.zip) | `TopIsland.exe` + `MacDock.exe` + `README.txt` | 673 588 Б |
-| [TopIsland-1.1.0-source.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-source.zip) | Исходный код на Rust | 117 149 Б |
+| [TopIsland-1.1.0-win64.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-win64.zip) | `TopIsland.exe` + `MacDock.exe` + `README.txt` | 673 641 Б |
+| [TopIsland-1.1.0-source.zip](https://github.com/OS-customs/top-island/releases/download/v1.1.0/TopIsland-1.1.0-source.zip) | Исходный код на Rust | 117 166 Б |
 | [README.txt](https://github.com/OS-customs/top-island/releases/download/v1.1.0/README.txt) | Инструкция и описание сборки | 10 396 Б |
 
 Контрольные суммы SHA-256 — в разделе «Состав релиза» выше.
